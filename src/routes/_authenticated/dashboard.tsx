@@ -4,7 +4,6 @@ import { ArrowRight, Clock3, Loader2, Plus, RefreshCw, Sparkles } from "lucide-r
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { errorMessage } from "@/components/ai-ui";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -92,8 +91,8 @@ function Dashboard() {
       setRecommendation(result.data);
       setRecommendationAdded(false);
       invalidate(["activity"]);
-    } catch (error) {
-      setCoachError(errorMessage(error));
+    } catch {
+      setCoachError("Não conseguimos concluir esta ação. Tente novamente.");
     } finally {
       setCoachBusy(false);
     }
@@ -102,6 +101,7 @@ function Dashboard() {
   async function addRecommendation() {
     if (!recommendation || recommendation.existing_task_id || savingRecommendation) return;
     setSavingRecommendation(true);
+    setCoachError(null);
     try {
       const userId = await currentUserId();
       const { error } = await supabase.from("tasks").insert({
@@ -117,8 +117,8 @@ function Dashboard() {
       setRecommendationAdded(true);
       invalidate(["tasks", "activity"]);
       toast.success("Recomendação adicionada às suas tarefas.");
-    } catch (error) {
-      toast.error(errorMessage(error));
+    } catch {
+      setCoachError("Não foi possível adicionar a tarefa. Tente novamente.");
     } finally {
       setSavingRecommendation(false);
     }
@@ -198,6 +198,11 @@ function Dashboard() {
         </div>
 
         <div className="mt-5" aria-live="polite">
+          {coachError ? (
+            <p role="alert" className="mb-3 text-sm text-destructive">
+              {coachError}
+            </p>
+          ) : null}
           {coachBusy && !recommendation ? (
             <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" /> Analisando seu momento atual...
@@ -233,12 +238,7 @@ function Dashboard() {
               </div>
             </div>
           ) : (
-            <div className="space-y-3">
-              {coachError ? (
-                <p role="alert" className="text-sm text-destructive">
-                  {coachError}
-                </p>
-              ) : null}
+            <div>
               <Button
                 variant="outline"
                 size="sm"
