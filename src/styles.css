@@ -166,3 +166,10 @@
   text-transform: uppercase;
   color: var(--color-muted-foreground);
 }
+
+/* Hide the complete Lovable branding widget on every page, including its close button. */
+#lovable-badge {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
