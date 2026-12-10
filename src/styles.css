@@ -166,3 +166,10 @@
   text-transform: uppercase;
   color: var(--color-muted-foreground);
 }
+
+/* Hide the complete Lovable branding badge on every route. */
+#lovable-badge {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
