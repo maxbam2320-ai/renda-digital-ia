@@ -1,12 +1,18 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { ArrowRight, Clock3, Loader2, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 
+import { errorMessage } from "@/components/ai-ui";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState, LoadingState } from "@/components/states";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  currentUserId,
+  logActivity,
   useActivity,
   useGoals,
   useInvalidate,
@@ -15,6 +21,7 @@ import {
   useTasks,
 } from "@/lib/app-data";
 import { brl, firstName, initials, relativeDate } from "@/lib/format";
+import { generateNextAction, type NextActionRecommendation } from "@/lib/next-action.functions";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({
@@ -38,6 +45,12 @@ function Dashboard() {
   const { data: tasks = [] } = useTasks();
   const { data: goals = [] } = useGoals();
   const { data: activity = [] } = useActivity(6);
+  const requestNextAction = useServerFn(generateNextAction);
+  const [recommendation, setRecommendation] = useState<NextActionRecommendation | null>(null);
+  const [coachBusy, setCoachBusy] = useState(false);
+  const [coachError, setCoachError] = useState<string | null>(null);
+  const [savingRecommendation, setSavingRecommendation] = useState(false);
+  const [recommendationAdded, setRecommendationAdded] = useState(false);
 
   useEffect(() => {
     if (!loadingOnboarding && !onboarding?.completed) {
@@ -65,6 +78,52 @@ function Dashboard() {
     invalidate(["tasks"]);
   }
 
+  async function createRecommendation() {
+    if (coachBusy) return;
+    setCoachBusy(true);
+    setCoachError(null);
+    try {
+      const result = await requestNextAction();
+      if (result.error || !result.data) {
+        setRecommendation(null);
+        setCoachError(result.error ?? "Não conseguimos concluir esta ação. Tente novamente.");
+        return;
+      }
+      setRecommendation(result.data);
+      setRecommendationAdded(false);
+      invalidate(["activity"]);
+    } catch (error) {
+      setCoachError(errorMessage(error));
+    } finally {
+      setCoachBusy(false);
+    }
+  }
+
+  async function addRecommendation() {
+    if (!recommendation || recommendation.existing_task_id || savingRecommendation) return;
+    setSavingRecommendation(true);
+    try {
+      const userId = await currentUserId();
+      const { error } = await supabase.from("tasks").insert({
+        user_id: userId,
+        title: recommendation.action,
+        description: `${recommendation.reason}\n\nPrimeiro passo: ${recommendation.first_step}`,
+        estimated_time: `${recommendation.estimated_minutes} min`,
+        priority: "alta",
+        source: "recomendacao_ia",
+      });
+      if (error) throw error;
+      await logActivity("tarefa", "Recomendação da IA adicionada às tarefas");
+      setRecommendationAdded(true);
+      invalidate(["tasks", "activity"]);
+      toast.success("Recomendação adicionada às suas tarefas.");
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setSavingRecommendation(false);
+    }
+  }
+
   return (
     <div className="space-y-10">
       <header className="flex items-center gap-4">
@@ -86,7 +145,10 @@ function Dashboard() {
         <p className="eyebrow">Minha meta</p>
         <p className="mt-2 text-3xl font-semibold tracking-tight">{brl(target)}/mês</p>
         <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-          <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${percent}%` }} />
+          <div
+            className="h-full rounded-full bg-primary transition-all"
+            style={{ width: `${percent}%` }}
+          />
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
           {brl(currentValue)} registrados · {percent}% da meta
@@ -110,6 +172,84 @@ function Dashboard() {
             Você ainda não possui tarefas. Elas aparecerão aqui assim que seu plano for criado.
           </p>
         )}
+      </section>
+
+      <section className="panel p-5" aria-labelledby="ai-next-action-title">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
+              <Sparkles className="size-4" />
+            </span>
+            <div>
+              <h2 id="ai-next-action-title" className="text-sm font-semibold">
+                Próxima melhor ação com IA
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                Uma recomendação baseada na sua meta, tarefas e atividades reais.
+              </p>
+            </div>
+          </div>
+          {recommendation ? (
+            <Button variant="ghost" size="sm" onClick={createRecommendation} disabled={coachBusy}>
+              <RefreshCw className={coachBusy ? "animate-spin" : undefined} />
+              Atualizar
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="mt-5" aria-live="polite">
+          {coachBusy && !recommendation ? (
+            <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" /> Analisando seu momento atual...
+            </div>
+          ) : recommendation ? (
+            <div className={coachBusy ? "opacity-60" : undefined}>
+              <p className="text-lg font-medium">{recommendation.action}</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                {recommendation.reason}
+              </p>
+              <div className="mt-4 rounded-lg bg-secondary/60 px-4 py-3">
+                <p className="text-xs font-medium text-muted-foreground">Primeiro passo</p>
+                <p className="mt-1 text-sm">{recommendation.first_step}</p>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Clock3 className="size-3.5" /> {recommendation.estimated_minutes} min
+                </span>
+                {recommendation.existing_task_id ? (
+                  <Button size="sm" onClick={() => navigate({ to: "/tarefas" })}>
+                    Ver tarefa <ArrowRight />
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    onClick={addRecommendation}
+                    disabled={savingRecommendation || recommendationAdded || coachBusy}
+                  >
+                    {savingRecommendation ? <Loader2 className="animate-spin" /> : <Plus />}
+                    {recommendationAdded ? "Adicionada às tarefas" : "Adicionar às tarefas"}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {coachError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {coachError}
+                </p>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={createRecommendation}
+                disabled={coachBusy}
+              >
+                <Sparkles /> {coachError ? "Tentar novamente" : "Criar minha recomendação"}
+              </Button>
+            </div>
+          )}
+        </div>
       </section>
 
       <section className="space-y-3">
