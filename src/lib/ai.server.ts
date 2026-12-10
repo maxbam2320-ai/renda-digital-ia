@@ -11,7 +11,7 @@ function friendly(status: number): string {
   return "Não conseguimos concluir esta ação. Tente novamente.";
 }
 
-/** Calls the Lovable AI Gateway (Responses API), optionally with images and files. */
+/** Calls the Lovable AI Gateway (Responses API) and returns the full text. */
 export async function aiText(system: string, prompt: string, attachments: AiAttachment[] = []): Promise<string> {
   const apiKey = process.env["LOVABLE_API_KEY"];
   if (!apiKey) throw new Error("Não conseguimos concluir esta ação. Tente novamente.");
@@ -67,8 +67,14 @@ export async function aiText(system: string, prompt: string, attachments: AiAtta
       const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
       try {
-        const event = JSON.parse(payload) as { type?: string; delta?: string; response?: { output_text?: string } };
-        if (event.type === "response.output_text.delta" && typeof event.delta === "string") text += event.delta;
+        const event = JSON.parse(payload) as {
+          type?: string;
+          delta?: string;
+          response?: { output_text?: string };
+        };
+        if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+          text += event.delta;
+        }
       } catch {
         /* ignore partial frames */
       }
@@ -82,9 +88,13 @@ export async function aiText(system: string, prompt: string, attachments: AiAtta
 function stripFences(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed.startsWith("```")) return trimmed;
-  return trimmed.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+  return trimmed
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/, "")
+    .trim();
 }
 
+/** Same as aiText but parses a JSON object out of the model answer. */
 export async function aiJson<T>(system: string, prompt: string): Promise<T> {
   const raw = await aiText(
     `${system}\n\nResponda EXCLUSIVAMENTE com JSON válido, sem comentários e sem markdown.`,
@@ -96,7 +106,9 @@ export async function aiJson<T>(system: string, prompt: string): Promise<T> {
   } catch {
     const start = cleaned.indexOf("{");
     const end = cleaned.lastIndexOf("}");
-    if (start >= 0 && end > start) return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    if (start >= 0 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    }
     throw new Error("Não conseguimos concluir esta ação. Tente novamente.");
   }
 }
