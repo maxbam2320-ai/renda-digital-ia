@@ -87,7 +87,8 @@ function AssistantPage() {
       if (!["image/png", "image/jpeg", "image/webp", "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"].includes(mimeType)) {
         toast.error(`${file.name}: formato não permitido.`); continue;
       }
-      valid.push({ id: crypto.randomUUID(), file, previewUrl: mimeType.startsWith("image/") ? URL.createObjectURL(file) : undefined });
+      const previewUrl = mimeType.startsWith("image/") ? URL.createObjectURL(file) : undefined;
+      valid.push(previewUrl ? { id: crypto.randomUUID(), file, previewUrl } : { id: crypto.randomUUID(), file });
     }
     setAttachments((current) => [...current, ...valid]);
     if (fileInputRef.current) fileInputRef.current.value = "";

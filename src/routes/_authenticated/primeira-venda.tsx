@@ -51,7 +51,7 @@ function FirstSalePage() {
     const days = [...((plan.tasks as Day[]) ?? [])];
     days[idx] = { ...days[idx]!, done: v };
     const progress = Math.round((days.filter((d) => d.done).length / days.length) * 100);
-    await supabase.from("first_sale_plans").update({ tasks: days as unknown as Json, progress }).eq("id", plan.id);
+    await supabase.from("first_sale_plans").update({ tasks: days as unknown as NonNullable<Json>, progress }).eq("id", plan.id);
     invalidate(["first_sale"]);
   }
 
