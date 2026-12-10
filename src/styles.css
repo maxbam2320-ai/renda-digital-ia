@@ -167,7 +167,7 @@
   color: var(--color-muted-foreground);
 }
 
-/* Hide the complete Lovable branding badge on every route. */
+/* GLOBAL: remove the entire Lovable badge widget (label and close button) on every page. */
 #lovable-badge {
   display: none !important;
   visibility: hidden !important;
