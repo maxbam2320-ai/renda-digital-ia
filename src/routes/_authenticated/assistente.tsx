@@ -1,17 +1,39 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, Clipboard, Compass, FileText, Image as ImageIcon, Loader2, Paperclip, Plus, RefreshCw, SendHorizontal, Sparkles, Trash2, X } from "lucide-react";
+import {
+  ArrowUp,
+  Check,
+  Clipboard,
+  Compass,
+  Loader2,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { errorMessage } from "@/components/ai-ui";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import {
+  Conversation,
+  ConversationContent,
+  ConversationScrollButton,
+} from "@/components/ai-elements/conversation";
+import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import {
+  PromptInput,
+  PromptInputTextarea,
+  PromptInputFooter,
+  PromptInputSubmit,
+} from "@/components/ai-elements/prompt-input";
 import { supabase } from "@/integrations/supabase/client";
 import { assistantReply } from "@/lib/ai.functions";
 import { pageHead } from "@/lib/seo";
 
 export const Route = createFileRoute("/_authenticated/assistente")({
-  head: () => pageHead("Assistente Renda IA", "Tire dúvidas e receba direção prática para avançar."),
+  head: () =>
+    pageHead("Assistente Renda IA", "Tire dúvidas e receba direção prática para avançar."),
   component: AssistantPage,
 });
 
@@ -28,91 +50,37 @@ const SUGGESTIONS = [
 
 type Msg = { id: string; role: string; content: string };
 type Conversation = { id: string; title: string; updated_at: string };
-type Attachment = { id: string; file: File; previewUrl?: string };
-const ACCEPTED_FILES = "image/png,image/jpeg,image/webp,application/pdf,.doc,.docx,.txt";
-const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const MAX_FILES = 5;
-
-function attachmentMimeType(file: File): string {
-  const extension = file.name.split(".").pop()?.toLowerCase();
-  const types: Record<string, string> = {
-    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp",
-    pdf: "application/pdf", doc: "application/msword",
-    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    txt: "text/plain",
-  };
-  return types[extension ?? ""] ?? file.type;
-}
-
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Não foi possível ler o arquivo."));
-    reader.onerror = () => reject(new Error("Não foi possível ler o arquivo."));
-    reader.readAsDataURL(file);
-  });
-}
-
 function AssistantPage() {
   const [convs, setConvs] = useState<Conversation[]>([]);
   const [convId, setConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const attachmentsRef = useRef<Attachment[]>([]);
-  useEffect(() => { attachmentsRef.current = attachments; }, [attachments]);
-  useEffect(() => () => {
-    attachmentsRef.current.forEach((item) => { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); });
-  }, []);
-
-  function clearAttachments() {
-    setAttachments((current) => {
-      current.forEach((item) => { if (item.previewUrl) URL.revokeObjectURL(item.previewUrl); });
-      return [];
-    });
-  }
-
-  function addFiles(fileList: FileList | null) {
-    if (!fileList) return;
-    const incoming = Array.from(fileList);
-    const remaining = MAX_FILES - attachments.length;
-    if (incoming.length > remaining) toast.info("Você pode anexar até 5 arquivos por mensagem.");
-    const valid: Attachment[] = [];
-    for (const file of incoming.slice(0, remaining)) {
-      const mimeType = attachmentMimeType(file);
-      if (file.size > MAX_FILE_SIZE) { toast.error(`${file.name}: o limite é 10 MB por arquivo.`); continue; }
-      if (!["image/png", "image/jpeg", "image/webp", "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"].includes(mimeType)) {
-        toast.error(`${file.name}: formato não permitido.`); continue;
-      }
-      const previewUrl = mimeType.startsWith("image/") ? URL.createObjectURL(file) : undefined;
-      valid.push(previewUrl ? { id: crypto.randomUUID(), file, previewUrl } : { id: crypto.randomUUID(), file });
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const openRequestRef = useRef(0);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active === textareaRef.current) {
+      textareaRef.current?.focus({ preventScroll: true });
     }
-    setAttachments((current) => [...current, ...valid]);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }
-
-  function removeAttachment(id: string) {
-    setAttachments((current) => {
-      const removed = current.find((item) => item.id === id);
-      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
-      return current.filter((item) => item.id !== id);
-    });
-  }
+  }, [busy, convId]);
 
   useEffect(() => {
     let cancelled = false;
 
     const loadConversations = async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("ai_conversations")
         .select("id,title,updated_at")
         .order("updated_at", { ascending: false })
         .limit(20);
 
-      if (!cancelled) setConvs(data ?? []);
+      if (!cancelled) {
+        if (error) toast.error("Não foi possível carregar suas conversas.");
+        else setConvs(data ?? []);
+      }
     };
 
     void loadConversations();
@@ -123,21 +91,34 @@ function AssistantPage() {
   }, []);
 
   async function open(id: string) {
-    setConvId(id);
-    clearAttachments();
-    const { data } = await supabase
+    if (busy) return;
+    const requestId = ++openRequestRef.current;
+    setHistoryLoading(true);
+    const { data, error } = await supabase
       .from("ai_messages")
       .select("id,role,content")
       .eq("conversation_id", id)
       .order("created_at");
+    if (requestId !== openRequestRef.current) return;
+    setHistoryLoading(false);
+    if (error) {
+      toast.error("Não foi possível abrir esta conversa.");
+      return;
+    }
+    setConvId(id);
     setMessages(data ?? []);
+    setInput("");
+    textareaRef.current?.focus({ preventScroll: true });
   }
 
   function newConversation() {
+    if (busy) return;
+    openRequestRef.current += 1;
+    setHistoryLoading(false);
     setConvId(null);
     setMessages([]);
     setInput("");
-    clearAttachments();
+    textareaRef.current?.focus({ preventScroll: true });
   }
 
   async function copyMessage(id: string, content: string) {
@@ -152,7 +133,7 @@ function AssistantPage() {
 
   async function regenerate() {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
-    if (!lastUser || busy) return;
+    if (!lastUser || busy || historyLoading) return;
     setMessages((current) => {
       const index = current.map((m) => m.id).lastIndexOf(lastUser.id);
       return current.slice(0, index + 1);
@@ -162,26 +143,22 @@ function AssistantPage() {
 
   async function send(text: string) {
     const msg = text.trim();
-    const selectedFiles = [...attachments];
-    if ((!msg && selectedFiles.length === 0) || busy) return;
-    const totalSize = selectedFiles.reduce((sum, item) => sum + item.file.size, 0);
-    if (totalSize > 50 * 1024 * 1024) { toast.error("O tamanho total dos anexos deve ser de até 50 MB por mensagem."); return; }
+    if (!msg || busy || historyLoading) return;
+    openRequestRef.current += 1;
     setInput("");
-    setMessages((current) => [...current, {
-      id: crypto.randomUUID(), role: "user",
-      content: [msg, selectedFiles.length ? `\n\nArquivos enviados: ${selectedFiles.map(({ file }) => file.name).join(", ")}` : ""].join(""),
-    }]);
+    setMessages((current) => [
+      ...current,
+      {
+        id: crypto.randomUUID(),
+        role: "user",
+        content: msg,
+      },
+    ]);
     setBusy(true);
+    textareaRef.current?.focus({ preventScroll: true });
     try {
-      const filesForAi = await Promise.all(selectedFiles.map(async ({ file }) => ({
-        name: file.name, mimeType: attachmentMimeType(file), dataUrl: await fileToDataUrl(file),
-      })));
       const result = await assistantReply({
-        data: {
-          conversationId: convId,
-          message: msg || "Analise os arquivos anexados e explique seu conteúdo.",
-          attachments: filesForAi,
-        },
+        data: { conversationId: convId, message: msg, attachments: [] },
       });
 
       setConvId(result.conversationId);
@@ -190,7 +167,6 @@ function AssistantPage() {
         { id: crypto.randomUUID(), role: "assistant", content: result.answer },
       ]);
 
-      clearAttachments();
       setConvs((current) => {
         const existing = current.find((item) => item.id === result.conversationId);
         if (existing) {
@@ -210,6 +186,7 @@ function AssistantPage() {
         ].slice(0, 20);
       });
     } catch (error) {
+      setInput(msg);
       toast.error(errorMessage(error));
     } finally {
       setBusy(false);
@@ -217,143 +194,204 @@ function AssistantPage() {
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
-      <aside className="space-y-2">
-        <Button variant="outline" className="w-full justify-start gap-2" onClick={newConversation}>
+    <div className="grid min-w-0 gap-5 lg:grid-cols-[200px_minmax(0,1fr)]">
+      <aside className="min-w-0 space-y-3" aria-label="Conversas">
+        <Button
+          variant="outline"
+          className="w-full justify-start gap-2"
+          onClick={newConversation}
+          disabled={busy}
+        >
           <Plus className="size-4" /> Nova conversa
         </Button>
-        <div className="rounded-xl border border-border bg-card/60 p-3">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Sparkles className="size-4 text-primary" /> Assistente inteligente
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Pergunte sobre marketing, conteúdo, vendas, ofertas, negócios, produtividade ou qualquer outro assunto.
-          </p>
-        </div>
-        <ul className="flex gap-2 overflow-x-auto lg:block lg:space-y-1">
-          {convs.map((conversation) => (
-            <li key={conversation.id} className="shrink-0">
-              <button
-                type="button"
-                onClick={() => open(conversation.id)}
-                className={`w-full max-w-52 truncate rounded-md px-3 py-2 text-left text-sm hover:bg-secondary ${convId === conversation.id ? "bg-secondary font-medium" : "text-muted-foreground"}`}
-              >
-                {conversation.title}
-              </button>
-            </li>
-          ))}
-        </ul>
+        {convs.length > 0 ? (
+          <>
+            <p className="text-xs font-medium text-muted-foreground">Conversas recentes</p>
+            <ul className="flex max-w-full gap-2 overflow-x-auto pb-1 lg:block lg:space-y-1">
+              {convs.map((conversation) => (
+                <li key={conversation.id} className="min-w-0 shrink-0">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void open(conversation.id)}
+                    title={conversation.title}
+                    aria-pressed={convId === conversation.id}
+                    className={`w-full max-w-48 justify-start gap-2 px-2 text-left lg:max-w-full ${convId === conversation.id ? "bg-secondary font-medium" : "text-muted-foreground"}`}
+                  >
+                    <MessageSquare className="size-3.5 shrink-0" />
+                    <span className="truncate">{conversation.title}</span>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
       </aside>
 
-      <section className="flex min-h-[70vh] flex-col overflow-hidden rounded-2xl border border-border bg-card/30">
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-4">
-          <div className="flex items-center gap-2">
-          <span className="grid size-8 place-items-center rounded-md bg-primary text-primary-foreground">
-            <Compass className="size-4" />
-          </span>
-          <div>
-            <h1 className="font-semibold">Assistente Renda IA</h1>
-            <p className="text-xs text-muted-foreground">Seu copiloto para ideias, estratégia e execução.</p>
-          </div>
+      <section className="flex min-w-0 flex-col" aria-label="Assistente Renda IA">
+        <header className="flex items-center justify-between gap-2 border-b border-border pb-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-accent text-accent-foreground">
+              <Compass className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-base font-semibold tracking-normal sm:text-lg">
+                Assistente Renda IA
+              </h1>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Ideias claras. Próximos passos.
+              </p>
+            </div>
           </div>
           {messages.length > 0 ? (
-            <Button variant="ghost" size="sm" onClick={newConversation}>
-              <Trash2 className="mr-1 size-4" /> Limpar
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Limpar conversa"
+              title="Limpar conversa"
+              onClick={newConversation}
+              disabled={busy}
+            >
+              <Trash2 className="size-4" />
             </Button>
           ) : null}
-        </div>
-        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-6">
-          {messages.length === 0 ? (
-            <div className="space-y-4">
-              <div>
-                <p className="text-lg font-medium">Olá! 👋 O que você quer fazer hoje?</p>
-                <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-                  Eu posso explicar, planejar, criar textos e conteúdos, analisar ideias, estruturar ofertas,
-                  montar estratégias de vendas e ajudar você a transformar uma dúvida em próximos passos.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {SUGGESTIONS.map((suggestion) => (
-                  <Button key={suggestion} variant="outline" size="sm" onClick={() => void send(suggestion)}>
-                    {suggestion}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            messages.map((message) =>
-              message.role === "user" ? (
-                <div key={message.id} className="ml-auto max-w-[88%] rounded-2xl bg-primary px-4 py-3 text-sm text-primary-foreground">
-                  <div className="whitespace-pre-wrap">{message.content}</div>
-                </div>
-              ) : (
-                <div key={message.id} className="group max-w-[94%]">
-                  <div className="rounded-2xl border border-border bg-card px-4 py-3 text-sm leading-6 shadow-sm">
-                    <div className="whitespace-pre-wrap">{message.content}</div>
-                  </div>
-                  <div className="mt-1 flex items-center gap-1 opacity-70">
-                    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => void copyMessage(message.id, message.content)}>
-                      {copiedId === message.id ? <Check className="mr-1 size-3" /> : <Clipboard className="mr-1 size-3" />}
-                      {copiedId === message.id ? "Copiado" : "Copiar"}
-                    </Button>
-                    {message.id === [...messages].reverse().find((m) => m.role === "assistant")?.id ? (
-                      <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => void regenerate()} disabled={busy}>
-                        <RefreshCw className="mr-1 size-3" /> Refazer
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              ),
-            )
-          )}
-          {busy ? (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" /> Pensando...
-            </p>
-          ) : null}
-        </div>
-        <form
-          className="sticky bottom-0 border-t border-border bg-background"
-          onSubmit={(event) => { event.preventDefault(); void send(input); }}
+        </header>
+        <Conversation
+          key={messages.length === 0 ? "empty" : "messages"}
+          initial={messages.length === 0 ? false : "smooth"}
+          className="h-[45dvh] min-h-56 flex-none sm:h-[60dvh]"
         >
-          {attachments.length > 0 ? (
-            <div className="flex items-center gap-2 overflow-x-auto px-4 pt-3">
-              {attachments.map(({ id, file, previewUrl }) => (
-                <div key={id} className="group relative size-20 shrink-0 overflow-hidden rounded-xl border border-border bg-secondary/50">
-                  {previewUrl ? <img src={previewUrl} alt={file.name} className="size-full object-cover" /> : (
-                    <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center">
-                      {attachmentMimeType(file).startsWith("image/") ? <ImageIcon className="size-6 text-muted-foreground" /> : <FileText className="size-6 text-muted-foreground" />}
-                      <span className="w-full truncate text-[10px] text-muted-foreground">{file.name}</span>
-                    </div>
-                  )}
-                  <button type="button" onClick={() => removeAttachment(id)} aria-label={`Remover ${file.name}`} className="absolute right-1 top-1 grid size-5 place-items-center rounded-full bg-black/80 text-white hover:bg-black"><X className="size-3" /></button>
+          <ConversationContent className="gap-5 px-0 py-6 sm:px-1">
+            {messages.length === 0 ? (
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <h2 className="text-lg font-medium tracking-normal">
+                    Como posso ajudar você a avançar hoje?
+                  </h2>
+                  <p className="max-w-xl text-sm leading-6 text-muted-foreground">
+                    Vamos transformar sua ideia em um próximo passo concreto.
+                  </p>
                 </div>
-              ))}
-              {attachments.length < MAX_FILES ? <button type="button" onClick={() => fileInputRef.current?.click()} aria-label="Adicionar mais arquivos" className="grid size-20 shrink-0 place-items-center rounded-xl border border-dashed border-muted-foreground/50 text-muted-foreground hover:border-primary hover:text-foreground"><Plus className="size-7" /></button> : null}
-            </div>
-          ) : null}
-          <input ref={fileInputRef} type="file" accept={ACCEPTED_FILES} multiple className="hidden" onChange={(event) => addFiles(event.target.files)} aria-label="Selecionar imagens e documentos" />
-          <div className="flex items-end gap-2 px-4 pb-3 pt-2">
-            <Button type="button" variant="ghost" size="icon" aria-label="Anexar arquivos" title="Anexar arquivos" disabled={busy || attachments.length >= MAX_FILES} onClick={() => fileInputRef.current?.click()}><Paperclip className="size-5" /></Button>
-          <Textarea
-            value={input}
-            rows={2}
-            maxLength={4000}
-            placeholder="Pergunte qualquer coisa ou diga o que você quer criar..."
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                void send(input);
-              }
+                <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                  {SUGGESTIONS.map((suggestion) => (
+                    <Button
+                      key={suggestion}
+                      variant="outline"
+                      disabled={busy || historyLoading}
+                      className="h-auto min-h-12 w-full min-w-0 justify-start whitespace-normal px-3 py-3 text-left text-xs font-normal leading-5"
+                      onClick={() => void send(suggestion)}
+                    >
+                      {suggestion}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((message) => (
+                <Message
+                  key={message.id}
+                  from={message.role === "user" ? "user" : "assistant"}
+                  className="min-w-0 max-w-full"
+                >
+                  <MessageContent
+                    className={
+                      message.role === "user"
+                        ? "group-[.is-user]:bg-primary group-[.is-user]:text-primary-foreground"
+                        : "w-full leading-7"
+                    }
+                  >
+                    {message.role === "user" ? (
+                      <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                        {message.content}
+                      </p>
+                    ) : (
+                      <MessageResponse className="break-words [overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto">
+                        {message.content}
+                      </MessageResponse>
+                    )}
+                  </MessageContent>
+                  {message.role === "assistant" ? (
+                    <div className="flex items-center gap-1 text-muted-foreground">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 px-2 text-xs"
+                        onClick={() => void copyMessage(message.id, message.content)}
+                      >
+                        {copiedId === message.id ? (
+                          <Check className="size-3" />
+                        ) : (
+                          <Clipboard className="size-3" />
+                        )}
+                        {copiedId === message.id ? "Copiado" : "Copiar"}
+                      </Button>
+                      {message.id ===
+                      [...messages].reverse().find((m) => m.role === "assistant")?.id ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 px-2 text-xs"
+                          onClick={() => void regenerate()}
+                          disabled={busy || historyLoading}
+                        >
+                          <RefreshCw className="size-3" /> Refazer
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </Message>
+              ))
+            )}
+            {busy ? (
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin motion-reduce:animate-none" /> Preparando
+                sua resposta...
+              </p>
+            ) : null}
+            {historyLoading ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                Carregando conversa...
+              </p>
+            ) : null}
+          </ConversationContent>
+          <ConversationScrollButton aria-label="Ir para a última mensagem" />
+        </Conversation>
+        <div className="sticky bottom-0 z-10 bg-surface pb-2 pt-3">
+          <PromptInput
+            maxFiles={0}
+            onSubmit={({ text }) => {
+              void send(text);
             }}
-          />
-          <Button type="submit" size="icon" aria-label="Enviar" disabled={busy || (!input.trim() && attachments.length === 0)}>
-            <SendHorizontal className="size-4" />
-          </Button>
-          </div>
-          <p className="px-4 pb-3 text-xs text-muted-foreground">PNG, JPG, WEBP, PDF, DOC, DOCX e TXT · até 5 arquivos de 10 MB cada</p>
-        </form>
+            className="[&_[data-slot=input-group]]:bg-background"
+          >
+            <PromptInputTextarea
+              ref={textareaRef}
+              value={input}
+              rows={2}
+              maxLength={4000}
+              aria-label="Mensagem para o assistente"
+              placeholder="Escreva sua mensagem..."
+              className="min-h-20 text-base sm:text-sm"
+              onChange={(event) => setInput(event.target.value)}
+            />
+            <PromptInputFooter className="justify-end">
+              <PromptInputSubmit
+                status={busy ? "submitted" : "ready"}
+                aria-label="Enviar"
+                title="Enviar mensagem"
+                className="size-9 shrink-0"
+                disabled={busy || historyLoading || !input.trim()}
+              >
+                {busy ? (
+                  <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <ArrowUp className="size-4" />
+                )}
+              </PromptInputSubmit>
+            </PromptInputFooter>
+          </PromptInput>
+        </div>
       </section>
     </div>
   );
