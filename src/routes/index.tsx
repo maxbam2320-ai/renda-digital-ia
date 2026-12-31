@@ -66,11 +66,11 @@ function Landing() {
       <section className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-6 py-16">
         <p className="eyebrow">Plataforma exclusiva para clientes</p>
         <h1 className="mt-4 text-4xl font-semibold leading-[1.1] tracking-tight sm:text-5xl">
-          Seu assistente pessoal de marketing digital.
+          Transforme suas ideias em ações para vender.
         </h1>
         <p className="mt-5 max-w-xl text-base leading-relaxed text-muted-foreground">
-          Responda algumas perguntas e receba uma direção clara: estratégia, ações do dia, conteúdo,
-          oferta e acompanhamento do seu progresso.
+          Crie conteúdo, prepare sua oferta e organize sua estratégia de vendas com IA. Receba ações
+          práticas para divulgar seu negócio e acompanhar seu progresso.
         </p>
         <div className="mt-8">
           <Button size="lg" className="gap-2" onClick={() => navigate({ to: "/login" })}>
@@ -83,7 +83,7 @@ function Landing() {
           {[
             ["Direção", "Um plano em etapas feito a partir do seu perfil."],
             ["Execução", "Tarefas curtas para avançar todos os dias."],
-            ["Progresso", "Acompanhe metas, conteúdos e conversas."],
+            ["Progresso", "Acompanhe suas metas e ações de vendas."],
           ].map(([title, text]) => (
             <div key={title}>
               <dt className="text-sm font-medium">{title}</dt>

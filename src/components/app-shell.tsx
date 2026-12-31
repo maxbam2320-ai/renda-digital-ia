@@ -1,7 +1,6 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Bot,
   Compass,
   FileText,
   Home,
@@ -36,7 +35,6 @@ const NAV = [
   { to: "/oferta", label: "Oferta IA", icon: Megaphone },
   { to: "/vendas", label: "Vendas IA", icon: LineChart },
   { to: "/metas", label: "Minhas Metas", icon: Target },
-  { to: "/assistente", label: "Assistente", icon: Bot },
 ] as const;
 
 const FOOTER_NAV = [
